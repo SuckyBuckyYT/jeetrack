@@ -13,9 +13,7 @@
 <p align="center">
   <a href="#walkthrough">Walkthrough</a> &nbsp;·&nbsp;
   <a href="#syllabus">Syllabus</a> &nbsp;·&nbsp;
-  <a href="#saving-progress">Saving progress</a> &nbsp;·&nbsp;
-  <a href="#run-locally">Run locally</a> &nbsp;·&nbsp;
-  <a href="#deploy">Deploy</a>
+  <a href="#saving-progress">Saving progress</a>
 </p>
 
 ![JEETrack dashboard showing 34.5% overall progress, 33 completed chapters and progress for each subject](docs/screenshots/dashboard.jpg)
