@@ -6,8 +6,11 @@
 <p align="center">
   Track your JEE prep across Physics, Chemistry and Maths.<br>
   <strong>Classes 11 &amp; 12 &nbsp;·&nbsp; 95 chapters &nbsp;·&nbsp; 686 topics</strong>
-  <strong>Now live at: https://jeetrack.pages.dev/</strong>
+
 </p>
+<p align="center">
+    <strong>Now live at: https://jeetrack.pages.dev/</strong>
+    </p>
 
 <!-- Add the public tracker link here when the domain is ready. -->
 
