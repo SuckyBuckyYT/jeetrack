@@ -1,0 +1,75 @@
+import {env} from 'cloudflare:workers'
+
+const headers={'cache-control':'no-store','X-Content-Type-Options':'nosniff'}
+const reply=(data:object,status=200)=>Response.json(data,{status,headers})
+const error=(message:string,status=400)=>reply({error:message},status)
+const hex=(bytes:Uint8Array)=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
+const random=(n:number)=>hex(crypto.getRandomValues(new Uint8Array(n)))
+const hash=async(value:string)=>hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))))
+const secret=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)
+const validPayload=(v:unknown)=>typeof v==='string'&&v.length>=40&&v.length<350000&&/^[A-Za-z0-9+/]+={0,2}$/.test(v)
+const invalid='Incorrect user ID or password.'
+const expired='Your session expired. Sign in again to load your progress.'
+const conflict='Your progress changed on another device. Reload the saved version before editing.'
+
+export async function POST(req:Request){
+  if(!req.headers.get('content-type')?.startsWith('application/json')||req.headers.get('x-jee-track')!=='1')return error('Unsupported request',403)
+  if(Number(req.headers.get('content-length'))>360000)return error('Progress is too large to save.',413)
+  const db=env.DB
+  if(!db)return error('Account storage is temporarily unavailable.',503)
+  const now=Date.now()
+  try{
+    const body=await req.text()
+    if(body.length>360000)return error('Progress is too large to save.',413)
+    const b=JSON.parse(body)
+    const act=b.action
+    if(['salt','create','login'].includes(act)){
+      if(typeof b.uid!=='string'||!/^[a-z0-9_.-]{3,32}$/.test(b.uid))return error('Use 3–32 letters, numbers, dots, underscores or hyphens.')
+      const ip=req.headers.get('cf-connecting-ip')||'local'
+      const window=Math.floor(now/600000)
+      const bucket=await hash([ip,act,window].join(':'))
+      const rate=await db.prepare('INSERT INTO limits(bucket,count,expires) VALUES (?,1,?) ON CONFLICT(bucket) DO UPDATE SET count=count+1 RETURNING count').bind(bucket,now+1200000).first<{count:number}>()
+      if((rate?.count||0)>(act==='create'?12:60))return error('Too many attempts. Try again in 10 minutes.',429)
+      if(act==='salt'){
+        const user=await db.prepare('SELECT salt FROM users WHERE uid=?').bind(b.uid).first<{salt:string}>()
+        return reply({salt:user?.salt||random(16)})
+      }
+      if(!secret(b.proof))return error(invalid,401)
+      const verifier=await hash(b.proof)
+      const token=random(32)
+      const session=db.prepare('INSERT INTO sessions(digest,uid,expires) VALUES(?,?,?)').bind(await hash(token),b.uid,now+86400000*7)
+      if(act==='create'){
+        if(typeof b.salt!=='string'||!/^[a-f0-9]{32}$/.test(b.salt)||!validPayload(b.payload))return error('Invalid account data.')
+        const created=await db.prepare('INSERT INTO users(uid,salt,verifier,payload) VALUES(?,?,?,?) ON CONFLICT(uid) DO NOTHING').bind(b.uid,b.salt,verifier,b.payload).run()
+        if(!created.meta.changes)return error('That user ID is taken. Choose another or sign in.',409)
+        await session.run()
+        return reply({token,revision:1})
+      }
+      const data=await db.prepare('SELECT payload,revision FROM users WHERE uid=? AND verifier=?').bind(b.uid,verifier).first()
+      if(!data)return error(invalid,401)
+      await db.batch([session,db.prepare('DELETE FROM sessions WHERE expires<=?').bind(now),db.prepare('DELETE FROM limits WHERE expires<=?').bind(now)])
+      return reply({...data,token})
+    }
+    if(!secret(b.token))return error(expired,401)
+    const digest=await hash(b.token)
+    if(act==='logout'){
+      await db.prepare('DELETE FROM sessions WHERE digest=?').bind(digest).run()
+      return reply({ok:true})
+    }
+    const user=await db.prepare('SELECT uid FROM sessions WHERE digest=? AND expires>?').bind(digest,now).first<{uid:string}>()
+    if(!user)return error(expired,401)
+    if(act==='read'){
+      const data=await db.prepare('SELECT payload,revision FROM users WHERE uid=?').bind(user.uid).first()
+      return data?reply(data):error(expired,401)
+    }
+    if(act==='write'&&validPayload(b.payload)&&Number.isSafeInteger(b.revision)){
+      const result=await db.prepare('UPDATE users SET payload=?,revision=revision+1 WHERE uid=? AND revision=? RETURNING revision').bind(b.payload,user.uid,b.revision).first()
+      if(result)return reply(result)
+      const prior=await db.prepare('SELECT revision FROM users WHERE uid=? AND payload=?').bind(user.uid,b.payload).first()
+      return prior?reply(prior):error(conflict,409)
+    }
+    return error('Invalid request.')
+  }catch{
+    return error('Could not reach account storage. Please try again.',503)
+  }
+}
