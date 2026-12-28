@@ -2,7 +2,8 @@ import {env} from 'cloudflare:workers'
 
 const headers={'cache-control':'no-store','X-Content-Type-Options':'nosniff'}
 const cookieName='__Host-jeetrack-remember'
-const rememberSeconds=30*24*60*60
+// Browsers such as Chrome cap cookie lifetimes at 400 days. Renew on use.
+const rememberSeconds=400*24*60*60
 const cookie=(token:string,maxAge:number)=>`${cookieName}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`
 const reply=(data:object,status=200,setCookie?:string)=>Response.json(data,{status,headers:setCookie?{...headers,'Set-Cookie':setCookie}:headers})
 const error=(message:string,status=400)=>reply({error:message},status)
@@ -79,7 +80,7 @@ export async function POST(req:Request){
     const token=fromCookie?rememberedToken:b.token
     if(!secret(token))return error(expired,401)
     const digest=await hash(token)
-    const user=await db.prepare('SELECT uid FROM sessions WHERE digest=? AND expires>?').bind(digest,now).first<{uid:string}>()
+    const user=await db.prepare('SELECT uid,expires FROM sessions WHERE digest=? AND expires>?').bind(digest,now).first<{uid:string;expires:number}>()
     if(!user){
       return fromCookie?reply({error:expired},401,cookie('',0)):error(expired,401)
     }
@@ -88,15 +89,28 @@ export async function POST(req:Request){
       await db.prepare('DELETE FROM sessions WHERE digest=?').bind(digest).run()
       return reply({ok:true},200,fromCookie?cookie('',0):undefined)
     }
+    // Keep remembered sessions alive on use. Expiry is a rolling inactivity
+    // limit, not a fixed deadline. Regular tab-only sessions are unchanged.
+    const sessionReply=async(data:object)=>{
+      if(!fromCookie)return reply(data)
+      const nextExpiry=now+rememberSeconds*1000
+      // Refresh on visits; throttle frequent autosaves to at most once a day.
+      if(act==='read'||user.expires<nextExpiry-86400000){
+        const updated=await db.prepare('UPDATE sessions SET expires=MAX(expires,?) WHERE digest=? AND expires>? RETURNING expires').bind(nextExpiry,digest,now).first<{expires:number}>()
+        if(!updated)return error(expired,401)
+        return reply({...data,expires:updated.expires},200,cookie(token,rememberSeconds))
+      }
+      return reply({...data,expires:user.expires})
+    }
     if(act==='read'){
       const data=await db.prepare('SELECT payload,revision FROM users WHERE uid=?').bind(user.uid).first()
-      return data?reply(data):error(expired,401)
+      return data?await sessionReply(data):error(expired,401)
     }
     if(act==='write'&&validPayload(b.payload)&&Number.isSafeInteger(b.revision)){
       const result=await db.prepare('UPDATE users SET payload=?,revision=revision+1 WHERE uid=? AND revision=? RETURNING revision').bind(b.payload,user.uid,b.revision).first()
-      if(result)return reply(result)
+      if(result)return await sessionReply(result)
       const prior=await db.prepare('SELECT revision FROM users WHERE uid=? AND payload=?').bind(user.uid,b.payload).first()
-      return prior?reply(prior):error(conflict,409)
+      return prior?await sessionReply(prior):error(conflict,409)
     }
     return error('Invalid request.')
   }catch{

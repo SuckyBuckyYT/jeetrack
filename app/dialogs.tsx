@@ -38,7 +38,7 @@ export function Auth(props:AuthProps){
     <form onSubmit={submit}>
       <label>User ID<input name="uid" required autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="username" maxLength={32} placeholder="Your user ID"/></label>
       <label>Password<span className="password"><input name="password" type={visible?'text':'password'} required autoComplete={create?'new-password':'current-password'} maxLength={256} placeholder={create?'At least 8 characters':'Your password'}/><button type="button" className="icon" aria-label={visible?'Hide password':'Show password'} onClick={()=>show(!visible)}>{visible?<EyeOff/>:<Eye/>}</button></span></label>
-      <label className="remember-browser"><input name="remember" type="checkbox" disabled={busy}/><span>Remember this browser for 30 days <small>Only on a device you trust.</small></span></label>
+      <label className="remember-browser"><input name="remember" type="checkbox" disabled={busy}/><span>Keep me signed in <small>Only on a device you trust. Renews automatically when you use JEETrack.</small></span></label>
       <div className="notice"><LockKeyhole size={17}/><span>{create?'Your current checklist will be encrypted and saved. Keep your password safe. There’s no email reset.':'Your progress is encrypted. Sign in to unlock it.'}</span></div>
       {error&&<div role="alert">{error}</div>}
       <button disabled={busy} className="primary wide">{busy?'Please wait…':create?'Create account':'Sign in'}</button>

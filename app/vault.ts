@@ -1,5 +1,5 @@
 import {empty,type Progress} from './syllabus'
-import {getBrowserKey,setBrowserKey,clearBrowserKey,clearBrowserKeyIfMatches,type BrowserKey} from './remembered-browser'
+import {getBrowserKey,setBrowserKey,clearBrowserKey,clearBrowserKeyIfMatches,refreshBrowserKey,type BrowserKey} from './remembered-browser'
 const enc=new TextEncoder()
 const hex=(arr:Uint8Array)=>Array.from(arr,b=>b.toString(16).padStart(2,'0')).join('')
 const bytes=(s:string)=>Uint8Array.from(s.match(/../g)!,b=>parseInt(b,16))
@@ -63,14 +63,13 @@ export async function restore(){
   // Read failure (disabled IndexedDB) must not prevent guest use or normal login.
   const saved=await getBrowserKey().catch(()=>undefined)
   if(saved){
-    if(saved.expires<=Date.now()){
-      await clearBrowserKeyIfMatches(saved).catch(()=>{})
-      throw new ApiError('Your remembered sign-in expired. Sign in again to load your progress.',401)
-    }
+    // The server and its cookie decide whether a remembered session is valid.
+    // A local timestamp may be stale if another tab renewed it.
     try{
       const data=await api('read',{uid:saved.uid,browserSessionId:saved.browserSessionId})
       const p=await decrypt(data.payload,saved.key)
-      remember({...saved,revision:data.revision})
+      await refreshBrowserKey(saved,data.expires).catch(()=>{})
+      remember({...saved,expires:Math.max(saved.expires,data.expires||0),revision:data.revision})
       return {uid:saved.uid,p}
     }catch(e){
       if(e instanceof ApiError&&e.code===401)await clearBrowserKeyIfMatches(saved).catch(()=>{})
@@ -99,12 +98,13 @@ export async function authenticate(create:boolean,id:string,password:string,gues
   if(rememberBrowser){
     const saved:BrowserKey={uid,key:await aes(key),expires:data.expires,browserSessionId:data.browserSessionId}
     try{
-      if(!Number.isFinite(saved.expires)||saved.expires<=Date.now()||!saved.browserSessionId)throw new Error('Remembered sign-in is unavailable.')
+      if(!Number.isFinite(saved.expires)||!saved.browserSessionId)throw new Error('Remembered sign-in is unavailable.')
       await setBrowserKey(saved)
       // Verify the browser accepted the cookie before claiming it will remember.
       const verified=await api('read',{uid,browserSessionId:saved.browserSessionId})
       const fresh=await decrypt(verified.payload,saved.key)
-      remember({...saved,revision:verified.revision})
+      await refreshBrowserKey(saved,verified.expires).catch(()=>{})
+      remember({...saved,expires:Math.max(saved.expires,verified.expires||0),revision:verified.revision})
       remembered=true
       if(create)sessionStorage.removeItem(guestName)
       return {uid,p:fresh,remembered}
@@ -148,5 +148,11 @@ export async function persist(p:Progress){
   const send=()=>api('write',{...credentials(s),revision:s.revision,payload})
   let data
   try{data=await send()}catch(e){if(e instanceof ApiError)throw e;data=await send()}
-  if(current===s)remember({...s,revision:data.revision})
+  if(current===s){
+    if(isTab(s))remember({...s,revision:data.revision})
+    else{
+      await refreshBrowserKey(s,data.expires).catch(()=>{})
+      if(current===s)remember({...s,expires:Math.max(s.expires,data.expires||0),revision:data.revision})
+    }
+  }
 }

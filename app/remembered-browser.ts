@@ -58,3 +58,25 @@ export async function clearBrowserKeyIfMatches(record:BrowserKey):Promise<void>{
     })
   }finally{db.close()}
 }
+
+
+// Refresh only the still-current record, not another tab's replacement login.
+export async function refreshBrowserKey(record:BrowserKey,expires:number):Promise<void>{
+  if(!Number.isFinite(expires)||expires<=record.expires)return
+  const db=await open()
+  try{
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction(store,'readwrite')
+      const s=tx.objectStore(store)
+      const req=s.get(slot)
+      req.onsuccess=()=>{
+        const current=req.result as BrowserKey|undefined
+        if(current?.browserSessionId===record.browserSessionId&&expires>current.expires)
+          s.put({...current,expires},slot)
+      }
+      tx.oncomplete=()=>resolve()
+      tx.onabort=()=>reject(tx.error)
+      tx.onerror=()=>reject(tx.error)
+    })
+  }finally{db.close()}
+}
