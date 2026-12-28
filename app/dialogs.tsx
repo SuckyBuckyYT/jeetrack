@@ -15,7 +15,7 @@ export function Dialog({title,close,children}:{title:string;close:()=>void;child
     <div className="modal"><div className="between"><h2 id="modal-heading">{title}</h2><button className="icon" aria-label="Close" onClick={close}><X/></button></div>{children}</div>
   </dialog>
 }
-type AuthProps={create:boolean;guest:Progress;close:()=>void;onDone:(uid:string,p:Progress)=>void}
+type AuthProps={create:boolean;guest:Progress;close:()=>void;onDone:(uid:string,p:Progress,notice?:string)=>void}
 export function Auth(props:AuthProps){
   const [create,setCreate]=useState(props.create),[visible,show]=useState(false),[error,fail]=useState(''),[busy,wait]=useState(false)
   async function submit(e:FormEvent<HTMLFormElement>){
@@ -28,8 +28,9 @@ export function Auth(props:AuthProps){
     if(create&&password.length<8)return fail('Choose a password of at least 8 characters.')
     fail('');wait(true)
     try{
-      const account=await authenticate(create,id,password,props.guest)
-      props.onDone(account.uid,account.p)
+      const remember=f.get('remember')==='on'
+      const account=await authenticate(create,id,password,props.guest,remember)
+      props.onDone(account.uid,account.p,remember&&!account.remembered?'Signed in for this tab only. Browser storage is unavailable.':undefined)
     }catch(e){fail(e instanceof ApiError?e.message:'Could not connect. Check your internet connection and try again.');wait(false)}
   }
   return <Dialog title={create?'Create account':'Sign in'} close={()=>{if(!busy)props.close()}}>
@@ -37,6 +38,7 @@ export function Auth(props:AuthProps){
     <form onSubmit={submit}>
       <label>User ID<input name="uid" required autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="username" maxLength={32} placeholder="Your user ID"/></label>
       <label>Password<span className="password"><input name="password" type={visible?'text':'password'} required autoComplete={create?'new-password':'current-password'} maxLength={256} placeholder={create?'At least 8 characters':'Your password'}/><button type="button" className="icon" aria-label={visible?'Hide password':'Show password'} onClick={()=>show(!visible)}>{visible?<EyeOff/>:<Eye/>}</button></span></label>
+      <label className="remember-browser"><input name="remember" type="checkbox" disabled={busy}/><span>Remember this browser for 30 days <small>Only on a device you trust.</small></span></label>
       <div className="notice"><LockKeyhole size={17}/><span>{create?'Your current checklist will be encrypted and saved. Keep your password safe. There’s no email reset.':'Your progress is encrypted. Sign in to unlock it.'}</span></div>
       {error&&<div role="alert">{error}</div>}
       <button disabled={busy} className="primary wide">{busy?'Please wait…':create?'Create account':'Sign in'}</button>

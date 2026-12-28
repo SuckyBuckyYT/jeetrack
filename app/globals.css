@@ -383,3 +383,7 @@ textarea{resize:vertical;padding:10px 13px!important}
   .checklist .tools:not(.chemistry-tools) .filter:not(.sort)~.square{grid-row:2;grid-column:3}
   .checklist .tools:not(.chemistry-tools) .filter+.sort{grid-column:1/-1}
 }
+
+form label.remember-browser{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+form .remember-browser input{width:18px;min-height:18px;height:18px;margin:2px 0 0;padding:0;accent-color:var(--lime);flex-shrink:0}
+.remember-browser small{display:block;color:#aaadb0;font-size:.8rem;font-weight:400;margin-top:3px}
